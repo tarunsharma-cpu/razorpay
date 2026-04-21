@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>nxcar — Book inspection (Razorpay test)</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 560px; margin: 2rem auto; padding: 0 1rem; }
+    button { padding: 0.6rem 1rem; margin: 0.25rem 0; cursor: pointer; }
+    .ok { color: #0a0; }
+    .err { color: #c00; white-space: pre-wrap; }
+    pre { background: #f5f5f5; padding: 0.75rem; overflow: auto; font-size: 12px; }
+    .hint { font-size: 14px; color: #444; margin-top: 1rem; }
+  </style>
+</head>
+<body>
+  <h1>Book inspection — payment demo</h1>
+  <p class="hint">
+    Open this page at <strong>http://127.0.0.1:5000/</strong> (same host as your API). Do <strong>not</strong> open the HTML file directly from disk (<code>file://</code>) — Razorpay Checkout will show a generic error.
+  </p>
+  <p>
+    <button type="button" id="btnBook">1. Create booking (calls API)</button>
+    <button type="button" id="btnPay" disabled>2. Pay with Razorpay</button>
+  </p>
+  <div id="msg"></div>
+  <pre id="out"></pre>
+
+  <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+  <script>
+    const apiBase = ''; // same origin
+    let lastBooking = null;
+
+    function log(obj) {
+      document.getElementById('out').textContent =
+        typeof obj === 'string' ? obj : JSON.stringify(obj, null, 2);
+    }
+
+    function setMsg(html, cls) {
+      const el = document.getElementById('msg');
+      el.className = cls || '';
+      el.innerHTML = html;
+    }
+
+    document.getElementById('btnBook').onclick = async function () {
+      setMsg('Creating booking…', '');
+      document.getElementById('btnPay').disabled = true;
+      lastBooking = null;
+
+      const body = {
+        address: 'Plot 12, Sector 44, Gurugram',
+        city: '86',
+        inspection_date: new Date(Date.now() + 2 * 86400000).toISOString(),
+        pincode: '122018',
+        time: 'Morning',
+        sell_data: {
+          vehicle_number: 'HR26EV0009',
+          vehicle_no: 'HR26EV0009',
+          make: 'Mahindra',
+          make_id: '39',
+          model: 'Thar',
+          model_id: '349',
+          variant: 'AX Convertible Diesel MT',
+          variant_id: '5014',
+          year: '2025',
+          fule_type: 'diesel',
+          transmission: 'automatic',
+          mileage: '27000',
+          ownership: '1',
+          seller_name: 'tarun',
+          seller_phone: '9368394188',
+          seller_email: '',
+        },
+      };
+
+      try {
+        const res = await fetch(apiBase + '/api/book-inspection', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        const data = await res.json().catch(() => ({}));
+        log(data);
+        if (!res.ok) {
+          setMsg('<span class="err">Booking failed: ' + (data.message || res.status) + '</span>', 'err');
+          return;
+        }
+        lastBooking = data;
+        setMsg('<span class="ok">Booking created. Click step 2 to pay.</span>', 'ok');
+        document.getElementById('btnPay').disabled = false;
+      } catch (e) {
+        setMsg('<span class="err">' + String(e.message) + '</span>', 'err');
+      }
+    };
+
+    document.getElementById('btnPay').onclick = function () {
+      if (!lastBooking || !lastBooking.razorpay) {
+        setMsg('Create a booking first.', 'err');
+        return;
+      }
+
+      const rz = lastBooking.razorpay;
+      const bookingRef = lastBooking.booking_ref;
+
+      const options = {
+        key: rz.key,
+        amount: String(rz.amount),
+        currency: 'INR',
+        order_id: rz.order_id,
+        name: 'nxcar',
+        description: 'Inspection booking fee',
+        handler: function (response) {
+          log(response);
+          fetch(apiBase + '/api/payment/verify', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              booking_ref: bookingRef,
+              razorpay_order_id: response.razorpay_order_id,
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_signature: response.razorpay_signature,
+            }),
+          })
+            .then((r) => r.json())
+            .then((v) => {
+              log(v);
+              if (v.success) {
+                setMsg('<span class="ok">Payment verified. Booking confirmed.</span>', 'ok');
+              } else {
+                setMsg('<span class="err">Verify failed: ' + (v.message || JSON.stringify(v)) + '</span>', 'err');
+              }
+            })
+            .catch((e) => setMsg('<span class="err">' + e.message + '</span>', 'err'));
+        },
+        theme: { color: '#3399cc' },
+        modal: {
+          ondismiss: function () {
+            setMsg('Checkout closed without paying.', '');
+          },
+        },
+      };
+
+      try {
+        const rzp = new Razorpay(options);
+        rzp.on('payment.failed', function (resp) {
+          log(resp.error);
+          setMsg(
+            '<span class="err">Payment failed: ' + (resp.error && resp.error.description) + '</span>',
+            'err'
+          );
+        });
+        rzp.open();
+      } catch (e) {
+        setMsg('<span class="err">Razorpay: ' + e.message + '</span>', 'err');
+      }
+    };
+  </script>
+</body>
+</html>
